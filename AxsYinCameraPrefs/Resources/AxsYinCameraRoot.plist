@@ -82,6 +82,18 @@
 		</dict>
 		<dict>
 			<key>action</key>
+			<string>axs_yincamera_pickSaveFolder:</string>
+			<key>cell</key>
+			<string>PSButtonCell</string>
+			<key>defaults</key>
+			<string>com.axs.yincamera</string>
+			<key>key</key>
+			<string>customSavePath</string>
+			<key>label</key>
+			<string>保存目录</string>
+		</dict>
+		<dict>
+			<key>action</key>
 			<string>axs_yincamera_openFilza:</string>
 			<key>cell</key>
 			<string>PSButtonCell</string>
@@ -92,7 +104,7 @@
 			<key>key</key>
 			<string>filzaCameraFolder</string>
 			<key>label</key>
-			<string>打开Filza目录</string>
+			<string>打开「文件」目录</string>
 		</dict>
 		<dict>
 			<key>cell</key>

@@ -45,5 +45,6 @@
 
 @property (nonatomic, strong) AxsYinCameraHeaderView *axs_headerView;
 @property (nonatomic, strong) PSSpecifier *axs_filzaSpecifier;
+@property (nonatomic, strong) PSSpecifier *axs_saveFolderSpecifier;
 
 @end

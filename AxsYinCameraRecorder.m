@@ -16,6 +16,34 @@
 
 static NSString *const AxsYinCameraStateFilePath = @"/var/mobile/Library/YinCamera.state.plist";
 
+static NSString *AxsYinCameraFilesAppRoot(void) {
+    NSString *appGroupBase = @"/var/mobile/Containers/Shared/AppGroup";
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSArray<NSString *> *entries = [fm contentsOfDirectoryAtPath:appGroupBase error:nil];
+    for (NSString *entry in entries) {
+        NSString *container = [appGroupBase stringByAppendingPathComponent:entry];
+        NSString *metaPath = [container stringByAppendingPathComponent:@".com.apple.mobile_container_manager.metadata.plist"];
+        NSDictionary *meta = [NSDictionary dictionaryWithContentsOfFile:metaPath];
+        NSString *ident = meta[@"MCMMetadataIdentifier"];
+        if ([ident isEqualToString:@"group.com.apple.FileProvider.LocalStorage"]) {
+            NSString *storage = [container stringByAppendingPathComponent:@"File Provider Storage"];
+            BOOL isDir = NO;
+            if ([fm fileExistsAtPath:storage isDirectory:&isDir] && isDir) {
+                return storage;
+            }
+        }
+    }
+    for (NSString *entry in entries) {
+        NSString *storage = [[appGroupBase stringByAppendingPathComponent:entry]
+            stringByAppendingPathComponent:@"File Provider Storage"];
+        BOOL isDir = NO;
+        if ([fm fileExistsAtPath:storage isDirectory:&isDir] && isDir) {
+            return storage;
+        }
+    }
+    return @"/var/mobile/Media";
+}
+
 static void AxsYinCameraFixOwnership(NSString *path) {
     if (path.length > 0) {
         @try {
@@ -751,16 +779,30 @@ static AVCaptureVideoOrientation AxsYinCameraCurrentVideoOrientation(void) {
 }
 
 - (NSURL *)axs_yincamera_outputURLForType:(NSString *)type ext:(NSString *)ext {
-    NSString *folder = [[self axs_yincamera_cfgString:@"saveFolder" def:@"Camera"] lastPathComponent];
-    if (folder.length == 0) {
-        folder = @"Camera";
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSString *customPath = [self axs_yincamera_cfgString:@"customSavePath" def:nil];
+    NSString *directory = nil;
+    if (customPath.length > 0 && [customPath hasPrefix:@"/"]) {
+        NSError *customErr = nil;
+        if ([fm createDirectoryAtPath:customPath
+          withIntermediateDirectories:YES
+                           attributes:nil
+                                error:&customErr]) {
+            directory = customPath;
+        }
     }
-    NSString *directory = [@"/var/mobile/Media" stringByAppendingPathComponent:folder];
-    NSError *error = nil;
-    [[NSFileManager defaultManager] createDirectoryAtPath:directory
-                              withIntermediateDirectories:YES
-                                               attributes:nil
-                                                    error:&error];
+    if (directory.length == 0) {
+        NSString *folder = [[self axs_yincamera_cfgString:@"saveFolder" def:@"Camera"] lastPathComponent];
+        if (folder.length == 0) {
+            folder = @"Camera";
+        }
+        directory = [AxsYinCameraFilesAppRoot() stringByAppendingPathComponent:folder];
+        NSError *error = nil;
+        [fm createDirectoryAtPath:directory
+      withIntermediateDirectories:YES
+                       attributes:nil
+                            error:&error];
+    }
     AxsYinCameraFixOwnership(directory);
 
     NSString *fileName = [NSString stringWithFormat:@"%@.%@",

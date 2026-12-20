@@ -14,7 +14,7 @@ AxsYinCameraPrefs_FILES := AxsYinCameraHeaderView.m \
 	AxsYinCameraRootListController.m \
 	AxsYinCameraTheme.m
 AxsYinCameraPrefs_CFLAGS := -fobjc-arc $(YINCAMERA_PAC_CFLAGS)
-AxsYinCameraPrefs_FRAMEWORKS := UIKit
+AxsYinCameraPrefs_FRAMEWORKS := UIKit UniformTypeIdentifiers
 AxsYinCameraPrefs_PRIVATE_FRAMEWORKS := Preferences
 AxsYinCameraPrefs_INSTALL_PATH := /Library/PreferenceBundles
 

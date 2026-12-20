@@ -1,6 +1,7 @@
 #import "AxsYinCameraRootListController.h"
 #import "AxsYinCameraHeaderView.h"
 #import "AxsYinCameraTheme.h"
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 static NSString *const AxsYinCameraPreferencesDomain = @"com.axs.yincamera";
 static NSString *const AxsYinCameraPreferencesPath =
@@ -95,7 +96,7 @@ static BOOL AxsYinCameraWritePreferenceValue(NSString *key, id value, NSError **
     return YES;
 }
 
-@interface AxsYinCameraRootListController ()
+@interface AxsYinCameraRootListController () <UIDocumentPickerDelegate>
 
 - (void)axs_yincamera_addButton:(NSString *)title action:(SEL)action to:(NSMutableArray *)specifiers;
 - (void)axs_yincamera_openURL:(NSURL *)url fallback:(NSURL *)fallbackURL;
@@ -115,6 +116,8 @@ static BOOL AxsYinCameraWritePreferenceValue(NSString *key, id value, NSError **
 - (NSArray *)axs_yincamera_allSubviewsOfView:(UIView *)view;
 - (void)axs_yincamera_showAlertTitle:(NSString *)title message:(NSString *)message;
 - (void)axs_yincamera_openFilza:(PSSpecifier *)specifier;
+- (void)axs_yincamera_pickSaveFolder:(PSSpecifier *)specifier;
+- (void)axs_yincamera_presentFolderPicker;
 - (void)axs_yincamera_openFilzaURLs:(NSArray *)urls index:(NSUInteger)index;
 
 @end
@@ -349,6 +352,17 @@ static BOOL AxsYinCameraWritePreferenceValue(NSString *key, id value, NSError **
 - (void)axs_yincamera_refreshChoiceTitles {
     NSDictionary *preferences = AxsYinCameraReadPreferences();
     for (PSSpecifier *specifier in _specifiers) {
+        NSString *specKey = [specifier propertyForKey:@"key"];
+        if ([specKey isEqualToString:@"customSavePath"]) {
+            NSString *customPath = preferences[@"customSavePath"];
+            NSString *displayName = @"Camera（默认）";
+            if ([customPath isKindOfClass:[NSString class]] && customPath.length > 0) {
+                NSString *last = [customPath lastPathComponent];
+                displayName = last.length > 0 ? last : customPath;
+            }
+            [specifier setName:[NSString stringWithFormat:@"保存目录：%@", displayName]];
+            continue;
+        }
         NSString *kind = [specifier propertyForKey:@"choiceKind"];
         if (kind.length == 0) {
             continue;
@@ -539,39 +553,57 @@ static BOOL AxsYinCameraWritePreferenceValue(NSString *key, id value, NSError **
 
 - (void)axs_yincamera_syncFilzaRowAnimated:(BOOL)animated {
     PSSpecifier *filzaSpecifier = nil;
+    PSSpecifier *folderSpecifier = nil;
     for (PSSpecifier *specifier in [self specifiers]) {
-        if ([[specifier propertyForKey:@"key"] isEqualToString:@"filzaCameraFolder"]) {
+        NSString *k = [specifier propertyForKey:@"key"];
+        if ([k isEqualToString:@"filzaCameraFolder"]) {
             filzaSpecifier = specifier;
-            break;
+        } else if ([k isEqualToString:@"customSavePath"]) {
+            folderSpecifier = specifier;
         }
     }
     if (filzaSpecifier == nil) {
         filzaSpecifier = self.axs_filzaSpecifier;
     }
-    if (filzaSpecifier == nil) {
-        return;
+    if (folderSpecifier == nil) {
+        folderSpecifier = self.axs_saveFolderSpecifier;
     }
     self.axs_filzaSpecifier = filzaSpecifier;
+    self.axs_saveFolderSpecifier = folderSpecifier;
 
     BOOL saveToPhotos = [self axs_yincamera_saveToPhotosEnabled];
-    BOOL isShown = [[self specifiers] containsObject:filzaSpecifier];
-    if (!saveToPhotos && !isShown) {
-        PSSpecifier *saveToPhotosSpecifier = nil;
-        for (PSSpecifier *specifier in [self specifiers]) {
-            if ([[specifier propertyForKey:@"key"] isEqualToString:@"saveToPhotos"]) {
-                saveToPhotosSpecifier = specifier;
-                break;
+    PSSpecifier *anchor = nil;
+    for (PSSpecifier *specifier in [self specifiers]) {
+        if ([[specifier propertyForKey:@"key"] isEqualToString:@"saveToPhotos"]) {
+            anchor = specifier;
+            break;
+        }
+    }
+
+    if (!saveToPhotos) {
+        if (folderSpecifier != nil && ![[self specifiers] containsObject:folderSpecifier]) {
+            if (anchor != nil) {
+                [self insertSpecifier:folderSpecifier afterSpecifier:anchor animated:animated];
+            } else {
+                [self addSpecifier:folderSpecifier animated:animated];
             }
         }
-        if (saveToPhotosSpecifier != nil) {
-            [self insertSpecifier:filzaSpecifier
-                   afterSpecifier:saveToPhotosSpecifier
-                         animated:animated];
-        } else {
-            [self addSpecifier:filzaSpecifier animated:animated];
+        PSSpecifier *filzaAnchor = (folderSpecifier != nil && [[self specifiers] containsObject:folderSpecifier])
+            ? folderSpecifier : anchor;
+        if (filzaSpecifier != nil && ![[self specifiers] containsObject:filzaSpecifier]) {
+            if (filzaAnchor != nil) {
+                [self insertSpecifier:filzaSpecifier afterSpecifier:filzaAnchor animated:animated];
+            } else {
+                [self addSpecifier:filzaSpecifier animated:animated];
+            }
         }
-    } else if (saveToPhotos && isShown) {
-        [self removeSpecifier:filzaSpecifier animated:animated];
+    } else {
+        if (filzaSpecifier != nil && [[self specifiers] containsObject:filzaSpecifier]) {
+            [self removeSpecifier:filzaSpecifier animated:animated];
+        }
+        if (folderSpecifier != nil && [[self specifiers] containsObject:folderSpecifier]) {
+            [self removeSpecifier:folderSpecifier animated:animated];
+        }
     }
 }
 
@@ -618,31 +650,152 @@ static BOOL AxsYinCameraWritePreferenceValue(NSString *key, id value, NSError **
     [self presentViewController:alert animated:YES completion:nil];
 }
 
-- (void)axs_yincamera_openFilza:(PSSpecifier *)specifier {
-    NSString *path = [specifier propertyForKey:@"filzaPath"];
+- (void)axs_yincamera_pickSaveFolder:(PSSpecifier *)specifier {
+    UIAlertController *alert =
+        [UIAlertController alertControllerWithTitle:@"保存目录"
+                                            message:@"建议选择「我的 iPhone」中的本地文件夹"
+                                     preferredStyle:UIAlertControllerStyleActionSheet];
+    if (alert.popoverPresentationController != nil) {
+        alert.popoverPresentationController.sourceView = self.view;
+        alert.popoverPresentationController.sourceRect =
+            CGRectMake(CGRectGetMidX(self.view.bounds), CGRectGetMidY(self.view.bounds), 1.0, 1.0);
+        alert.popoverPresentationController.permittedArrowDirections = 0;
+    }
+    [alert addAction:[UIAlertAction actionWithTitle:@"选择文件夹..."
+                                              style:UIAlertActionStyleDefault
+                                            handler:^(UIAlertAction *action) {
+        [self axs_yincamera_presentFolderPicker];
+    }]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"恢复默认（我的 iPhone / Camera）"
+                                              style:UIAlertActionStyleDefault
+                                            handler:^(UIAlertAction *action) {
+        NSError *error = nil;
+        if (!AxsYinCameraWritePreferenceValue(@"customSavePath", nil, &error)) {
+            [self axs_yincamera_showAlertTitle:@"设置未保存"
+                                       message:error.localizedDescription
+                                           ?: @"请检查配置文件路径和写入权限。"];
+        } else {
+            [self axs_yincamera_refreshChoiceTitles];
+            [self reloadSpecifiers];
+        }
+    }]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"取消"
+                                              style:UIAlertActionStyleCancel
+                                            handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)axs_yincamera_presentFolderPicker {
+    UIDocumentPickerViewController *picker =
+        [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeFolder]
+                                                                    asCopy:NO];
+    picker.delegate = self;
+    picker.allowsMultipleSelection = NO;
+    [self presentViewController:picker animated:YES completion:nil];
+}
+
+- (void)documentPicker:(UIDocumentPickerViewController *)controller
+    didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    NSURL *url = urls.firstObject;
+    if (url == nil) {
+        return;
+    }
+    BOOL accessed = [url startAccessingSecurityScopedResource];
+    NSString *path = url.path;
+    if (accessed) {
+        [url stopAccessingSecurityScopedResource];
+    }
     if (path.length == 0) {
         return;
     }
-    if ([path isEqualToString:@"/var/mobile/Media/Camera"]) {
-        [[NSFileManager defaultManager] createDirectoryAtPath:path
-                                  withIntermediateDirectories:YES
-                                                   attributes:nil
-                                                        error:nil];
+    NSError *error = nil;
+    if (!AxsYinCameraWritePreferenceValue(@"customSavePath", path, &error)) {
+        [self axs_yincamera_showAlertTitle:@"设置未保存"
+                                   message:error.localizedDescription
+                                       ?: @"请检查配置文件路径和写入权限。"];
+        return;
     }
-    if ([path hasPrefix:@"/"]) {
-        path = [path substringFromIndex:1];
+    [self axs_yincamera_refreshChoiceTitles];
+    [self reloadSpecifiers];
+    if ([path rangeOfString:@"com~apple~CloudDocs"].location != NSNotFound) {
+        [self axs_yincamera_showAlertTitle:@"已选择 iCloud 目录"
+                                   message:@"目录已保存。如遇后台长时间录像写入卡顿，建议改选「我的 iPhone」中的本地文件夹。"];
     }
-    NSString *encodedPath = [path stringByAddingPercentEncodingWithAllowedCharacters:
-                                      [NSCharacterSet URLPathAllowedCharacterSet]];
-    NSArray *urls = @[[NSString stringWithFormat:@"filza://view/%@", encodedPath],
-                      [NSString stringWithFormat:@"filza://%@", encodedPath]];
+}
+
+- (NSString *)axs_yincamera_resolveFilesAppDirectory {
+    NSDictionary *prefs = AxsYinCameraReadPreferences();
+    NSString *customPath = prefs[@"customSavePath"];
+    if ([customPath isKindOfClass:[NSString class]] && customPath.length > 0 && [customPath hasPrefix:@"/"]) {
+        return customPath;
+    }
+    NSString *folder = prefs[@"saveFolder"];
+    if (![folder isKindOfClass:[NSString class]] || folder.length == 0) {
+        folder = @"Camera";
+    } else {
+        folder = [folder lastPathComponent];
+        if (folder.length == 0) {
+            folder = @"Camera";
+        }
+    }
+    NSString *appGroupBase = @"/var/mobile/Containers/Shared/AppGroup";
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSArray<NSString *> *entries = [fm contentsOfDirectoryAtPath:appGroupBase error:nil];
+    NSString *root = nil;
+    for (NSString *entry in entries) {
+        NSString *container = [appGroupBase stringByAppendingPathComponent:entry];
+        NSString *metaPath = [container stringByAppendingPathComponent:@".com.apple.mobile_container_manager.metadata.plist"];
+        NSDictionary *meta = [NSDictionary dictionaryWithContentsOfFile:metaPath];
+        if ([meta[@"MCMMetadataIdentifier"] isEqualToString:@"group.com.apple.FileProvider.LocalStorage"]) {
+            NSString *storage = [container stringByAppendingPathComponent:@"File Provider Storage"];
+            BOOL isDir = NO;
+            if ([fm fileExistsAtPath:storage isDirectory:&isDir] && isDir) {
+                root = storage;
+                break;
+            }
+        }
+    }
+    if (root.length == 0) {
+        for (NSString *entry in entries) {
+            NSString *storage = [[appGroupBase stringByAppendingPathComponent:entry]
+                stringByAppendingPathComponent:@"File Provider Storage"];
+            BOOL isDir = NO;
+            if ([fm fileExistsAtPath:storage isDirectory:&isDir] && isDir) {
+                root = storage;
+                break;
+            }
+        }
+    }
+    if (root.length == 0) {
+        root = @"/var/mobile/Media";
+    }
+    return [root stringByAppendingPathComponent:folder];
+}
+
+- (void)axs_yincamera_openFilza:(PSSpecifier *)specifier {
+    NSString *fullPath = [self axs_yincamera_resolveFilesAppDirectory];
+    if (fullPath.length == 0) {
+        return;
+    }
+    [[NSFileManager defaultManager] createDirectoryAtPath:fullPath
+                              withIntermediateDirectories:YES
+                                               attributes:nil
+                                                    error:nil];
+    NSString *encodedFull = [fullPath stringByAddingPercentEncodingWithAllowedCharacters:
+                                          [NSCharacterSet URLPathAllowedCharacterSet]];
+    NSString *trimmed = [fullPath hasPrefix:@"/"] ? [fullPath substringFromIndex:1] : fullPath;
+    NSString *encodedTrimmed = [trimmed stringByAddingPercentEncodingWithAllowedCharacters:
+                                            [NSCharacterSet URLPathAllowedCharacterSet]];
+    NSArray *urls = @[[NSString stringWithFormat:@"shareddocuments://%@", encodedFull],
+                      @"shareddocuments://",
+                      [NSString stringWithFormat:@"filza://view/%@", encodedTrimmed]];
     [self axs_yincamera_openFilzaURLs:urls index:0];
 }
 
 - (void)axs_yincamera_openFilzaURLs:(NSArray *)urls index:(NSUInteger)index {
     if (index >= urls.count) {
-        [self axs_yincamera_showAlertTitle:@"无法打开 Filza"
-                                   message:@"未检测到 Filza，或该路径无法访问。请确认已安装 Filza 后重试。"];
+        [self axs_yincamera_showAlertTitle:@"无法打开目录"
+                                   message:@"未能打开系统「文件」App，请手动打开「文件 → 我的 iPhone → Camera」查看。"];
         return;
     }
     NSURL *url = [NSURL URLWithString:urls[index]];
