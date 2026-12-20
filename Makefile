@@ -20,7 +20,7 @@ AxsYinCamera_FILES := Tweak.mm \
 	AxsYinCameraKeyState.m \
 	AxsYinCameraRecorder.m \
 	AxsYinCameraCompat.m
-AxsYinCamera_CFLAGS := -fobjc-arc $(YINCAMERA_PAC_CFLAGS)
+AxsYinCamera_CFLAGS := -fobjc-arc -Wno-error=deprecated-declarations $(YINCAMERA_PAC_CFLAGS)
 AxsYinCamera_CXXFLAGS := -fobjc-arc $(YINCAMERA_PAC_CFLAGS)
 AxsYinCamera_FRAMEWORKS := UIKit AVFoundation AVFAudio AudioToolbox CoreHaptics CoreMedia CoreGraphics QuartzCore Photos CoreLocation
 

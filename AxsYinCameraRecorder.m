@@ -511,7 +511,7 @@ static AVCaptureVideoOrientation AxsYinCameraCurrentVideoOrientation(void) {
     AVAudioSession *audioSession = [AVAudioSession sharedInstance];
     AVAudioSessionCategory category =
         playAndRecord ? AVAudioSessionCategoryPlayAndRecord : AVAudioSessionCategoryRecord;
-    AVAudioSessionCategoryOptions options = AVAudioSessionCategoryOptionAllowBluetoothHFP;
+    AVAudioSessionCategoryOptions options = AVAudioSessionCategoryOptionAllowBluetooth;
     if ([self axs_yincamera_cfgBool:@"mixWithOthers" def:YES]) {
         options |= AVAudioSessionCategoryOptionMixWithOthers;
     }
