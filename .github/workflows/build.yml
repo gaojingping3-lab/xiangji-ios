@@ -21,9 +21,8 @@ jobs:
           curl -fsSL https://github.com/theos/sdks/archive/refs/heads/master.tar.gz | tar -xz -C "$HOME/theos/sdks" --strip-components=1
 
       - name: Fix script permissions & Build DEB
-        env:
-          THEOS: ${{ runner.home }}/theos
         run: |
+          export THEOS="$HOME/theos"
           chmod +x layout/DEBIAN/postinst layout/DEBIAN/postrm || true
           make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless
 
