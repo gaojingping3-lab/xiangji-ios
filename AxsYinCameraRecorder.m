@@ -64,6 +64,7 @@ static AVCaptureVideoOrientation AxsYinCameraCurrentVideoOrientation(void) {
 @property (nonatomic, strong) CHHapticEngine *hapticEngine;
 @property (nonatomic, assign) BOOL hapticEngineReady;
 @property (atomic, assign) BOOL audioSessionActivated;
+@property (nonatomic, strong) dispatch_source_t autoStopTimer;
 @property (nonatomic, assign) BOOL tearingDown;
 @property (nonatomic, strong) NSURL *currentVideoURL;
 @property (nonatomic, strong) NSMutableArray *videoSegments;
@@ -78,6 +79,9 @@ static AVCaptureVideoOrientation AxsYinCameraCurrentVideoOrientation(void) {
 @property (nonatomic, strong) NSURL *currentPhotoURL;
 
 - (void)axs_yincamera_applyVideoOrientationToOutput;
+- (void)axs_yincamera_applyVideoStabilizationToConnection:(AVCaptureConnection *)connection;
+- (void)axs_yincamera_scheduleAutoStopTimer;
+- (void)axs_yincamera_cancelAutoStopTimer;
 - (void)axs_yincamera_sessionInterruptionEnded:(NSNotification *)notification;
 - (void)axs_yincamera_diagSessionNotification:(NSNotification *)notification;
 - (AxsYinCameraConfig *)axs_yincamera_config;
@@ -182,12 +186,76 @@ static AVCaptureVideoOrientation AxsYinCameraCurrentVideoOrientation(void) {
 
 #pragma mark - 方向与中断恢复
 
+- (void)axs_yincamera_applyVideoStabilizationToConnection:(AVCaptureConnection *)connection {
+    if (!connection || !connection.isVideoStabilizationSupported) {
+        return;
+    }
+    NSInteger modeSetting = [self axs_yincamera_cfgInt:@"videoStabilization" def:1];
+    AVCaptureVideoStabilizationMode desiredMode = AVCaptureVideoStabilizationModeOff;
+    if (modeSetting == 1) {
+        desiredMode = AVCaptureVideoStabilizationModeStandard;
+    } else if (modeSetting == 2) {
+        desiredMode = AVCaptureVideoStabilizationModeCinematic;
+    } else if (modeSetting == 3) {
+        desiredMode = AVCaptureVideoStabilizationModeAuto;
+    }
+    AVCaptureDeviceFormat *activeFormat = self.videoInput.device.activeFormat;
+    if (desiredMode == AVCaptureVideoStabilizationModeOff ||
+        !activeFormat ||
+        [activeFormat isVideoStabilizationModeSupported:desiredMode]) {
+        connection.preferredVideoStabilizationMode = desiredMode;
+    } else if ([activeFormat isVideoStabilizationModeSupported:AVCaptureVideoStabilizationModeStandard]) {
+        connection.preferredVideoStabilizationMode = AVCaptureVideoStabilizationModeStandard;
+    } else {
+        connection.preferredVideoStabilizationMode = AVCaptureVideoStabilizationModeAuto;
+    }
+}
+
 - (void)axs_yincamera_applyVideoOrientationToOutput {
     for (AVCaptureConnection *connection in self.movieOutput.connections) {
         if (connection.isVideoOrientationSupported) {
             connection.videoOrientation = AxsYinCameraCurrentVideoOrientation();
         }
+        [self axs_yincamera_applyVideoStabilizationToConnection:connection];
     }
+}
+
+- (void)axs_yincamera_cancelAutoStopTimer {
+    if (self.autoStopTimer) {
+        dispatch_source_cancel(self.autoStopTimer);
+        self.autoStopTimer = nil;
+    }
+}
+
+- (void)axs_yincamera_scheduleAutoStopTimer {
+    [self axs_yincamera_cancelAutoStopTimer];
+    NSInteger maxSeconds = [self axs_yincamera_cfgInt:@"maxVideoDuration" def:0];
+    if (maxSeconds <= 0) {
+        return;
+    }
+    dispatch_source_t timer =
+        dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, self.sessionQueue);
+    if (!timer) {
+        return;
+    }
+    dispatch_source_set_timer(
+        timer,
+        dispatch_time(DISPATCH_TIME_NOW, (int64_t)maxSeconds * NSEC_PER_SEC),
+        DISPATCH_TIME_FOREVER,
+        (uint64_t)(0.1 * NSEC_PER_SEC));
+    __weak AxsYinCameraRecorder *weakSelf = self;
+    dispatch_source_set_event_handler(timer, ^{
+        AxsYinCameraRecorder *strongSelf = weakSelf;
+        if (!strongSelf) {
+            return;
+        }
+        [strongSelf axs_yincamera_cancelAutoStopTimer];
+        if (strongSelf.axs_yincamera_isVideoRecording) {
+            [strongSelf axs_yincamera_innerStopVideo];
+        }
+    });
+    self.autoStopTimer = timer;
+    dispatch_resume(timer);
 }
 
 - (void)axs_yincamera_diagSessionNotification:(NSNotification *)notification {
@@ -627,6 +695,7 @@ static AVCaptureVideoOrientation AxsYinCameraCurrentVideoOrientation(void) {
 
 - (void)axs_yincamera_teardownSession {
     self.tearingDown = YES;
+    [self axs_yincamera_cancelAutoStopTimer];
     @try {
         if (self.movieOutput.isRecording) {
             [self.movieOutput stopRecording];
@@ -1342,6 +1411,7 @@ static AVCaptureVideoOrientation AxsYinCameraCurrentVideoOrientation(void) {
     [self axs_yincamera_applyVideoOrientationToOutput];
     [self.movieOutput startRecordingToOutputFileURL:videoURL recordingDelegate:self];
     self.axs_yincamera_isVideoRecording = YES;
+    [self axs_yincamera_scheduleAutoStopTimer];
     [self axs_yincamera_fireHapticForEvent:@"videoStart"];
     [self axs_yincamera_broadcastState];
 }
@@ -1356,6 +1426,7 @@ static AVCaptureVideoOrientation AxsYinCameraCurrentVideoOrientation(void) {
 
     self.axs_yincamera_isVideoRecording = NO;
     self.pendingCameraSwitch = NO;
+    [self axs_yincamera_cancelAutoStopTimer];
     [self axs_yincamera_disableTorchForDevice:self.videoInput.device];
     if (self.movieOutput.isRecording) {
         [self.movieOutput stopRecording];

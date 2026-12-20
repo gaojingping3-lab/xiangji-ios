@@ -200,6 +200,38 @@
 			<key>cell</key>
 			<string>PSButtonCell</string>
 			<key>choiceKind</key>
+			<string>videoStabilization</string>
+			<key>default</key>
+			<integer>1</integer>
+			<key>defaults</key>
+			<string>com.axs.yincamera</string>
+			<key>key</key>
+			<string>videoStabilization</string>
+			<key>label</key>
+			<string>视频防抖</string>
+		</dict>
+		<dict>
+			<key>action</key>
+			<string>axs_yincamera_chooseValue:</string>
+			<key>cell</key>
+			<string>PSButtonCell</string>
+			<key>choiceKind</key>
+			<string>maxVideoDuration</string>
+			<key>default</key>
+			<integer>0</integer>
+			<key>defaults</key>
+			<string>com.axs.yincamera</string>
+			<key>key</key>
+			<string>maxVideoDuration</string>
+			<key>label</key>
+			<string>定时自动停止</string>
+		</dict>
+		<dict>
+			<key>action</key>
+			<string>axs_yincamera_chooseValue:</string>
+			<key>cell</key>
+			<string>PSButtonCell</string>
+			<key>choiceKind</key>
 			<string>longPressDuration</string>
 			<key>default</key>
 			<real>0.5</real>

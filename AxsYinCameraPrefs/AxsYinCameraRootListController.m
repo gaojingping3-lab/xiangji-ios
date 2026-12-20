@@ -107,6 +107,7 @@ static BOOL AxsYinCameraWritePreferenceValue(NSString *key, id value, NSError **
 - (NSString *)axs_yincamera_displayNameForKind:(NSString *)kind value:(id)value;
 - (void)axs_yincamera_refreshChoiceTitles;
 - (void)axs_yincamera_chooseValue:(PSSpecifier *)specifier;
+- (void)axs_yincamera_promptCustomMaxVideoDurationForKey:(NSString *)key;
 - (void)axs_yincamera_showSystemURLs:(PSSpecifier *)specifier;
 - (BOOL)axs_yincamera_saveToPhotosEnabled;
 - (void)axs_yincamera_syncFilzaRowAnimated:(BOOL)animated;
@@ -269,6 +270,21 @@ static BOOL AxsYinCameraWritePreferenceValue(NSString *key, id value, NSError **
                  @[@"60 帧", @60],
                  @[@"120 帧", @120]];
     }
+    if ([kind isEqualToString:@"videoStabilization"]) {
+        return @[@[@"关闭", @0],
+                 @[@"标准", @1],
+                 @[@"电影级", @2],
+                 @[@"自动", @3]];
+    }
+    if ([kind isEqualToString:@"maxVideoDuration"]) {
+        return @[@[@"不限", @0],
+                 @[@"30 秒", @30],
+                 @[@"1 分钟", @60],
+                 @[@"3 分钟", @180],
+                 @[@"5 分钟", @300],
+                 @[@"10 分钟", @600],
+                 @[@"30 分钟", @1800]];
+    }
     if ([kind isEqualToString:@"hapticStrength"]) {
         return @[@[@"弱", @0],
                  @[@"中", @1],
@@ -311,6 +327,21 @@ static BOOL AxsYinCameraWritePreferenceValue(NSString *key, id value, NSError **
         if (matches) {
             return choice[0];
         }
+    }
+    if ([kind isEqualToString:@"maxVideoDuration"] && [value isKindOfClass:[NSNumber class]]) {
+        NSInteger seconds = [value integerValue];
+        if (seconds <= 0) {
+            return @"不限";
+        }
+        if (seconds < 60) {
+            return [NSString stringWithFormat:@"%ld 秒", (long)seconds];
+        }
+        NSInteger minutes = seconds / 60;
+        NSInteger rem = seconds % 60;
+        if (rem == 0) {
+            return [NSString stringWithFormat:@"%ld 分钟", (long)minutes];
+        }
+        return [NSString stringWithFormat:@"%ld 分 %ld 秒", (long)minutes, (long)rem];
     }
     return [NSString stringWithFormat:@"%@", value];
 }
@@ -380,10 +411,52 @@ static BOOL AxsYinCameraWritePreferenceValue(NSString *key, id value, NSError **
         }];
         [alert addAction:action];
     }
+    if ([kind isEqualToString:@"maxVideoDuration"]) {
+        [alert addAction:[UIAlertAction actionWithTitle:@"自定义时长（秒）..."
+                                                  style:UIAlertActionStyleDefault
+                                                handler:^(UIAlertAction *alertAction) {
+            [self axs_yincamera_promptCustomMaxVideoDurationForKey:key];
+        }]];
+    }
     [alert addAction:[UIAlertAction actionWithTitle:@"取消"
                                               style:UIAlertActionStyleCancel
                                             handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)axs_yincamera_promptCustomMaxVideoDurationForKey:(NSString *)key {
+    UIAlertController *prompt =
+        [UIAlertController alertControllerWithTitle:@"自定义定时停止时长"
+                                            message:@"输入录像自动停止的秒数（输入 0 表示不限）"
+                                     preferredStyle:UIAlertControllerStyleAlert];
+    NSNumber *current = AxsYinCameraReadPreferences()[key];
+    [prompt addTextFieldWithConfigurationHandler:^(UITextField *textField) {
+        textField.keyboardType = UIKeyboardTypeNumberPad;
+        textField.placeholder = @"例如：90（秒）";
+        if ([current isKindOfClass:[NSNumber class]] && [current integerValue] > 0) {
+            textField.text = [NSString stringWithFormat:@"%ld", (long)[current integerValue]];
+        }
+    }];
+    [prompt addAction:[UIAlertAction actionWithTitle:@"取消"
+                                               style:UIAlertActionStyleCancel
+                                             handler:nil]];
+    [prompt addAction:[UIAlertAction actionWithTitle:@"保存"
+                                               style:UIAlertActionStyleDefault
+                                             handler:^(UIAlertAction *action) {
+        NSString *text = [prompt.textFields.firstObject.text
+            stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        NSInteger seconds = text.length > 0 ? MAX(0, [text integerValue]) : 0;
+        NSError *error = nil;
+        if (!AxsYinCameraWritePreferenceValue(key, @(seconds), &error)) {
+            [self axs_yincamera_showAlertTitle:@"设置未保存"
+                                       message:error.localizedDescription
+                                           ?: @"请检查配置文件路径和写入权限。"];
+        } else {
+            [self axs_yincamera_refreshChoiceTitles];
+            [self reloadSpecifiers];
+        }
+    }]];
+    [self presentViewController:prompt animated:YES completion:nil];
 }
 
 - (id)readPreferenceValue:(PSSpecifier *)specifier {
