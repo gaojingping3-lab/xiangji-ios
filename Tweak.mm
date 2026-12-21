@@ -154,6 +154,17 @@ static void AxsYinCameraVolumeButtonPressed(id self, SEL _cmd, id argument) {
             cls = class_getSuperclass(cls);
         }
     }
+    BOOL isUp = NO;
+    @try {
+        NSString *selectorName = NSStringFromSelector(_cmd);
+        isUp = [selectorName containsString:@"Increase"] ||
+               [selectorName containsString:@"volumeUp"] ||
+               [selectorName containsString:@"UpButton"];
+        [[AxsYinCameraGestureHandler axs_yincamera_sharedHandler]
+            axs_yincamera_prepareVolumeSnapshotForUp:isUp];
+    } @catch (NSException *exception) {
+    }
+
     @try {
         if (original) {
             original(self, _cmd, argument);
@@ -162,10 +173,6 @@ static void AxsYinCameraVolumeButtonPressed(id self, SEL _cmd, id argument) {
     }
 
     @try {
-        NSString *selectorName = NSStringFromSelector(_cmd);
-        BOOL isUp = [selectorName containsString:@"Increase"] ||
-                    [selectorName containsString:@"volumeUp"] ||
-                    [selectorName containsString:@"UpButton"];
         AxsYinCameraGestureHandler *handler = [AxsYinCameraGestureHandler axs_yincamera_sharedHandler];
         if (isUp) {
             [handler axs_yincamera_pressVolumeUpWithActions:self];
@@ -285,6 +292,111 @@ static void AxsYinCameraHookVolumeSelector(Class cls, SEL selector) {
     }
 }
 
+static void AxsYinCameraLockButtonDown(id self, SEL _cmd) {
+    NSMutableDictionary<NSString *, NSValue *> *originals = AxsYinCameraVolumeOriginals();
+    void (*original)(id, SEL) = NULL;
+    @synchronized (originals) {
+        Class cls = object_getClass(self);
+        while (cls) {
+            NSString *key = [NSString stringWithFormat:@"%@|%@",
+                             NSStringFromClass(cls), NSStringFromSelector(_cmd)];
+            NSValue *value = originals[key];
+            if (value) {
+                original = (void (*)(id, SEL))[value pointerValue];
+                break;
+            }
+            cls = class_getSuperclass(cls);
+        }
+    }
+    @try {
+        [[AxsYinCameraGestureHandler axs_yincamera_sharedHandler] axs_yincamera_noteLockButtonDown];
+    } @catch (NSException *exception) {
+    }
+    @try {
+        if (original) {
+            original(self, _cmd);
+        }
+    } @catch (NSException *exception) {
+    }
+}
+
+static void AxsYinCameraLockButtonUp(id self, SEL _cmd) {
+    NSMutableDictionary<NSString *, NSValue *> *originals = AxsYinCameraVolumeOriginals();
+    void (*original)(id, SEL) = NULL;
+    @synchronized (originals) {
+        Class cls = object_getClass(self);
+        while (cls) {
+            NSString *key = [NSString stringWithFormat:@"%@|%@",
+                             NSStringFromClass(cls), NSStringFromSelector(_cmd)];
+            NSValue *value = originals[key];
+            if (value) {
+                original = (void (*)(id, SEL))[value pointerValue];
+                break;
+            }
+            cls = class_getSuperclass(cls);
+        }
+    }
+    @try {
+        [[AxsYinCameraGestureHandler axs_yincamera_sharedHandler] axs_yincamera_noteLockButtonUp];
+    } @catch (NSException *exception) {
+    }
+    @try {
+        if (original) {
+            original(self, _cmd);
+        }
+    } @catch (NSException *exception) {
+    }
+}
+
+static void AxsYinCameraSaveScreenshots(id self, SEL _cmd, id completion) {
+    NSMutableDictionary<NSString *, NSValue *> *originals = AxsYinCameraVolumeOriginals();
+    void (*original)(id, SEL, id) = NULL;
+    @synchronized (originals) {
+        Class cls = object_getClass(self);
+        while (cls) {
+            NSString *key = [NSString stringWithFormat:@"%@|%@",
+                             NSStringFromClass(cls), NSStringFromSelector(_cmd)];
+            NSValue *value = originals[key];
+            if (value) {
+                original = (void (*)(id, SEL, id))[value pointerValue];
+                break;
+            }
+            cls = class_getSuperclass(cls);
+        }
+    }
+    @try {
+        [[AxsYinCameraGestureHandler axs_yincamera_sharedHandler] axs_yincamera_noteScreenshotTriggered];
+    } @catch (NSException *exception) {
+    }
+    @try {
+        if (original) {
+            original(self, _cmd, completion);
+        }
+    } @catch (NSException *exception) {
+    }
+}
+
+static BOOL AxsYinCameraHookSelectorWithIMP(Class cls, SEL selector, IMP replacement) {
+    @try {
+        Method method = (cls && selector) ? class_getInstanceMethod(cls, selector) : NULL;
+        if (!method) {
+            return NO;
+        }
+        NSMutableDictionary<NSString *, NSValue *> *originals = AxsYinCameraVolumeOriginals();
+        NSString *key = [NSString stringWithFormat:@"%@|%@",
+                         NSStringFromClass(cls), NSStringFromSelector(selector)];
+        @synchronized (originals) {
+            if (!originals[key]) {
+                IMP previous = method_setImplementation(method, replacement);
+                originals[key] = [NSValue valueWithPointer:(void *)previous];
+            }
+        }
+        return YES;
+    } @catch (NSException *exception) {
+        return NO;
+    }
+}
+
 static BOOL AxsYinCameraVolumeHooksInstalled;
 
 static void AxsYinCameraInstallVolumeHooks(void) {
@@ -373,6 +485,29 @@ static void AxsYinCameraInstallVolumeHooks(void) {
                 AxsYinCameraHookVolumeSelector(springBoardClass, selector);
             }
         }];
+    }
+
+    @try {
+        Class lockActionsClass = NSClassFromString(@"SBLockHardwareButtonActions");
+        if (lockActionsClass) {
+            AxsYinCameraHookSelectorWithIMP(lockActionsClass,
+                                            @selector(performInitialButtonDownActions),
+                                            (IMP)AxsYinCameraLockButtonDown);
+            if (!AxsYinCameraHookSelectorWithIMP(lockActionsClass,
+                                                 @selector(performButtonUpPreActions),
+                                                 (IMP)AxsYinCameraLockButtonUp)) {
+                AxsYinCameraHookSelectorWithIMP(lockActionsClass,
+                                                @selector(performInitialButtonUpActions),
+                                                (IMP)AxsYinCameraLockButtonUp);
+            }
+        }
+        Class screenshotClass = NSClassFromString(@"SBScreenshotManager");
+        if (screenshotClass) {
+            AxsYinCameraHookSelectorWithIMP(screenshotClass,
+                                            @selector(saveScreenshotsWithCompletion:),
+                                            (IMP)AxsYinCameraSaveScreenshots);
+        }
+    } @catch (NSException *exception) {
     }
 
     AxsYinCameraVolumeHooksInstalled = YES;
